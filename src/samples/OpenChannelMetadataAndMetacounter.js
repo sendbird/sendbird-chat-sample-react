@@ -220,7 +220,7 @@ const OpenChannelMetadataAndMetacounter = (props) => {
 
 
 
-        await sendbirdChat.connect(userIdInputValue, "79d98dc7e160e104ded1eb6b86de46bb6ae27630");
+        await sendbirdChat.connect(userIdInputValue);
         await sendbirdChat.setChannelInvitationPreference(true);
 
         const userUpdateParams = {};
