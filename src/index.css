@@ -519,6 +519,11 @@ code {
   border-radius: 2px;
 }
 
+.login-error{
+  margin-bottom: 12px;
+  color: #DE360B;
+}
+
 .form-button{
   margin-right:4px;
 }
