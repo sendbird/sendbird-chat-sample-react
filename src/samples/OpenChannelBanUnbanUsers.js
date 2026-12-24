@@ -127,6 +127,8 @@ const OpenChannelBanUnbanUsers = (props) => {
         }
         // Remove the previous handler, so that handlers don't pile up each time you enter a channel.
         removeChannelHandler();
+        // Set the loaded messages first, so that messages received while loading participants are kept.
+        updateState({ ...state, loading: true, messages });
         channelHandlerIdRef.current = uuid();
         sb.openChannel.addOpenChannelHandler(channelHandlerIdRef.current, channelHandler);
 
@@ -140,7 +142,7 @@ const OpenChannelBanUnbanUsers = (props) => {
         const isOperator = operators.find((operator) => userIdInputValue === operator.userId);
         const bannedUsers = (isOperator) ? await getBannedMembers(channel) : [];
 
-        updateState({ ...state, currentlyJoinedChannel: channel, messages: messages, loading: false, currentlyJoinedChannelOperators: operators, bannedUsers: bannedUsers })
+        updateState({ ...stateRef.current, currentlyJoinedChannel: channel, loading: false, currentlyJoinedChannelOperators: operators, bannedUsers: bannedUsers })
     }
 
     const handleLeaveChannel = async () => {

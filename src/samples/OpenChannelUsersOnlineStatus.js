@@ -158,6 +158,8 @@ const BasicOpenChannelSample = (props) => {
         }
         // Remove the previous handler, so that handlers don't pile up each time you enter a channel.
         removeChannelHandler();
+        // Set the loaded messages first, so that messages received while loading participants are kept.
+        updateState({ ...state, loading: true, messages });
         channelHandlerIdRef.current = uuid();
         sb.openChannel.addOpenChannelHandler(channelHandlerIdRef.current, channelHandler);
 
@@ -168,7 +170,7 @@ const BasicOpenChannelSample = (props) => {
             return onError(participantsError);
         }
 
-        updateState({ ...state, currentlyJoinedChannel: channelToJoin, messages: messages, loading: false })
+        updateState({ ...stateRef.current, currentlyJoinedChannel: channelToJoin, loading: false })
     }
 
     const handleLeaveChannel = async () => {

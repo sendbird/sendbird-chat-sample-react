@@ -127,6 +127,8 @@ const OpenChannelRegisterUnregisterOperator = (props) => {
         }
         // Remove the previous handler, so that handlers don't pile up each time you enter a channel.
         removeChannelHandler();
+        // Set the loaded messages first, so that messages received while loading participants are kept.
+        updateState({ ...state, loading: true, messages });
         channelHandlerIdRef.current = uuid();
         sb.openChannel.addOpenChannelHandler(channelHandlerIdRef.current, channelHandler);
 
@@ -137,7 +139,7 @@ const OpenChannelRegisterUnregisterOperator = (props) => {
             return onError(participantsError);
         }
 
-        updateState({ ...state, currentlyJoinedChannel: channel, messages: messages, loading: false, currentlyJoinedChannelOperators: operators })
+        updateState({ ...stateRef.current, currentlyJoinedChannel: channel, loading: false, currentlyJoinedChannelOperators: operators })
     }
 
     const handleLeaveChannel = async () => {
