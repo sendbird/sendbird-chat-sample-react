@@ -475,7 +475,8 @@ const MessagesList = ({ messages, handleDeleteMessage, updateMessage, isUsersSta
 const Message = ({ message, updateMessage, handleDeleteMessage, isUsersStatus, participants }) => {
     if (!message.sender) return null;
     const participant = participants.find((item) => item.userId === message.sender.userId);
-    const connectionStatus = participant ? participant.connectionStatus : "offline";
+    // The list has only participants of this channel, so the status of anyone else is unknown.
+    const connectionStatus = participant ? participant.connectionStatus : "unknown";
 
     if (message.url) {
         return (
