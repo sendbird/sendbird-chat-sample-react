@@ -10,7 +10,7 @@ import {
     MessageCollectionInitPolicy
 } from '@sendbird/chat/groupChannel';
 
-import { SENDBIRD_INFO } from '../constants/constants';
+import { SENDBIRD_INFO, TEST_USERS } from '../constants/constants';
 import { timestampToTime, handleEnterPress } from '../utils/messageUtils';
 let sb;
 
@@ -37,6 +37,10 @@ const GroupChannelCategorizeMessagesByCustomType = (props) => {
         loading: false,
         error: false
     });
+
+    // Keep the access token out of `state`, because `state` is printed to the console.
+    const [accessToken, setAccessToken] = useState("");
+    const [loginError, setLoginError] = useState("");
 
     //need to access state in message received callback
     const stateRef = useRef();
@@ -176,7 +180,11 @@ const GroupChannelCategorizeMessagesByCustomType = (props) => {
 
     const handleUpdateChannelMembersList = async () => {
         const { currentlyJoinedChannel, groupChannelMembers } = state;
-        await inviteUsersToChannel(currentlyJoinedChannel, groupChannelMembers);
+        try {
+            await inviteUsersToChannel(currentlyJoinedChannel, groupChannelMembers);
+        } catch (error) {
+            return onError(error);
+        }
         updateState({ ...state, applicationUsers: [] });
     }
 
@@ -188,12 +196,8 @@ const GroupChannelCategorizeMessagesByCustomType = (props) => {
 
     }
 
-    const handleMemberInvite = async () => {
-        const [users, error] = await getAllApplicationUsers();
-        if (error) {
-            return onError(error);
-        }
-        updateState({ ...state, applicationUsers: users });
+    const handleMemberInvite = () => {
+        updateState({ ...state, applicationUsers: getUsersToInvite() });
     }
 
     const handleAddCustomTypeToMessage = async () => {
@@ -305,13 +309,8 @@ const GroupChannelCategorizeMessagesByCustomType = (props) => {
         });
     }
 
-    const handleLoadMemberSelectionList = async () => {
-        updateState({ ...state, currentlyJoinedChannel: null });
-        const [users, error] = await getAllApplicationUsers();
-        if (error) {
-            return onError(error);
-        }
-        updateState({ ...state, currentlyJoinedChannel: null, applicationUsers: users, groupChannelMembers: [sb.currentUser.userId] });
+    const handleLoadMemberSelectionList = () => {
+        updateState({ ...state, currentlyJoinedChannel: null, applicationUsers: getUsersToInvite(), groupChannelMembers: [sb.currentUser.userId] });
     }
 
     const addToChannelMembersList = (userId) => {
@@ -321,13 +320,26 @@ const GroupChannelCategorizeMessagesByCustomType = (props) => {
 
     const setupUser = async () => {
         const { userNameInputValue, userIdInputValue } = state;
+        if (!userIdInputValue || !accessToken) {
+            setLoginError("Enter a user ID and an access token.");
+            return;
+        }
+        setLoginError("");
+
         const sendbirdChat = await SendbirdChat.init({
             appId: SENDBIRD_INFO.appId,
             localCacheEnabled: true,
             modules: [new GroupChannelModule()]
         });
 
-        await sendbirdChat.connect(userIdInputValue);
+        try {
+            await sendbirdChat.connect(userIdInputValue, accessToken);
+        } catch (error) {
+            console.log(error);
+            setLoginError(`Failed to connect: ${error.message}`);
+            return;
+        }
+        setAccessToken("");
         await sendbirdChat.setChannelInvitationPreference(true);
 
         const userUpdateParams = {};
@@ -354,7 +366,9 @@ const GroupChannelCategorizeMessagesByCustomType = (props) => {
     }
 
     console.log('- - - - State object very useful for debugging - - - -');
-    console.log(state);
+    // `messageCollection` holds SDK internals, including the access token, so leave it out.
+    const { messageCollection, ...stateToLog } = state;
+    console.log(stateToLog);
 
     return (
         <>
@@ -363,6 +377,9 @@ const GroupChannelCategorizeMessagesByCustomType = (props) => {
                 userNameInputValue={state.userNameInputValue}
                 userIdInputValue={state.userIdInputValue}
                 settingUpUser={state.settingUpUser}
+                accessToken={accessToken}
+                onAccessTokenChange={(e) => setAccessToken(e.currentTarget.value)}
+                loginError={loginError}
                 onUserIdInputChange={onUserIdInputChange}
                 onUserNameInputChange={onUserNameInputChange} />
             <ChannelList
@@ -646,7 +663,10 @@ const CreateUserForm = ({
     userNameInputValue,
     userIdInputValue,
     onUserNameInputChange,
-    onUserIdInputChange
+    onUserIdInputChange,
+    accessToken,
+    onAccessTokenChange,
+    loginError
 }) => {
     if (settingUpUser) {
         return <div className="overlay">
@@ -656,13 +676,20 @@ const CreateUserForm = ({
                     onChange={onUserIdInputChange}
                     className="form-input"
                     type="text" value={userIdInputValue} />
-
+                <div>Access token</div>
+                <input
+                    onChange={onAccessTokenChange}
+                    className="form-input"
+                    type="password"
+                    autoComplete="off"
+                    value={accessToken}
+                />
                 <div>User Nickname</div>
                 <input
                     onChange={onUserNameInputChange}
                     className="form-input"
                     type="text" value={userNameInputValue} />
-
+                {loginError && <div className="login-error">{loginError}</div>}
                 <button
                     className="user-submit-button"
                     onClick={setupUser}
@@ -797,14 +824,8 @@ const deleteMessage = async (currentlyJoinedChannel, messageToDelete) => {
     await currentlyJoinedChannel.deleteMessage(messageToDelete);
 }
 
-const getAllApplicationUsers = async () => {
-    try {
-        const userQuery = sb.createApplicationUserListQuery({ limit: 100 });
-        const users = await userQuery.next();
-        return [users, null];
-    } catch (error) {
-        return [null, error];
-    }
+const getUsersToInvite = () => {
+    return TEST_USERS.filter((user) => user.userId !== sb.currentUser.userId);
 }
 
 export default GroupChannelCategorizeMessagesByCustomType;

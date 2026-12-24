@@ -33,6 +33,10 @@ const OpenChannelFreeze = (props) => {
         error: false
     });
 
+    // Keep the access token out of `state`, because `state` is printed to the console.
+    const [accessToken, setAccessToken] = useState("");
+    const [loginError, setLoginError] = useState("");
+
     //need to access state in message reeived callback
     const stateRef = useRef();
     stateRef.current = state;
@@ -228,6 +232,12 @@ const OpenChannelFreeze = (props) => {
 
     const setupUser = async () => {
         const { userNameInputValue, userIdInputValue } = state;
+        if (!userIdInputValue || !accessToken) {
+            setLoginError("Enter a user ID and an access token.");
+            return;
+        }
+        setLoginError("");
+
         const sendbirdChat = await SendbirdChat.init({
             appId: SENDBIRD_INFO.appId,
             localCacheEnabled: true,
@@ -235,10 +245,13 @@ const OpenChannelFreeze = (props) => {
         });
 
         try {
-            await sendbirdChat.connect(userIdInputValue);
-        } catch (e) {
-            console.log("error", e)
+            await sendbirdChat.connect(userIdInputValue, accessToken);
+        } catch (error) {
+            console.log(error);
+            setLoginError(`Failed to connect: ${error.message}`);
+            return;
         }
+        setAccessToken("");
         await sendbirdChat.setChannelInvitationPreference(true);
 
         const userUpdateParams = {};
@@ -273,6 +286,9 @@ const OpenChannelFreeze = (props) => {
                 userNameInputValue={state.userNameInputValue}
                 userIdInputValue={state.userIdInputValue}
                 settingUpUser={state.settingUpUser}
+                accessToken={accessToken}
+                onAccessTokenChange={(e) => setAccessToken(e.currentTarget.value)}
+                loginError={loginError}
                 onUserIdInputChange={onUserIdInputChange}
                 onUserNameInputChange={onUserNameInputChange} />
             <ChannelList
@@ -485,7 +501,10 @@ const CreateUserForm = ({
     userNameInputValue,
     userIdInputValue,
     onUserNameInputChange,
-    onUserIdInputChange
+    onUserIdInputChange,
+    accessToken,
+    onAccessTokenChange,
+    loginError
 }) => {
     if (settingUpUser) {
         return <div className="overlay">
@@ -496,12 +515,21 @@ const CreateUserForm = ({
                     className="form-input"
                     type="text" value={userIdInputValue}
                 />
+                <div>Access token</div>
+                <input
+                    onChange={onAccessTokenChange}
+                    className="form-input"
+                    type="password"
+                    autoComplete="off"
+                    value={accessToken}
+                />
                 <div>User Nickname</div>
                 <input
                     onChange={onUserNameInputChange}
                     className="form-input"
                     type="text" value={userNameInputValue}
                 />
+                {loginError && <div className="login-error">{loginError}</div>}
                 <div>
                     <button
                         className="user-submit-button"

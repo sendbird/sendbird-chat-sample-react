@@ -18,7 +18,6 @@ const OpenChannelRegisterUnregisterOperator = (props) => {
         currentlyJoinedChannel: null,
         currentlyUpdatingChannel: null,
         currentlyJoinedChannelOperators: [],
-        applicationUsers: [],
         messages: [],
         channels: [],
         showChannelCreate: false,
@@ -34,9 +33,47 @@ const OpenChannelRegisterUnregisterOperator = (props) => {
         isShowMembersList: false
     });
 
+    // Keep the access token out of `state`, because `state` is printed to the console.
+    const [accessToken, setAccessToken] = useState("");
+    const [loginError, setLoginError] = useState("");
+
     //need to access state in message reeived callback
     const stateRef = useRef();
     stateRef.current = state;
+
+    // Keep participants out of `state`, so updates that spread an older `state` don't undo changes to the list.
+    const [participants, setParticipants] = useState([]);
+    const channelHandlerIdRef = useRef(null);
+    // Holds users who enter or exit while the list is being loaded. It's null when nothing is being loaded.
+    const participantChangesRef = useRef(null);
+
+    const loadParticipants = async (channel) => {
+        const changes = [];
+        participantChangesRef.current = changes;
+        const [loadedParticipants, error] = await getParticipants(channel);
+        if (participantChangesRef.current !== changes) {
+            // A newer request has started, so ignore this result.
+            return null;
+        }
+        participantChangesRef.current = null;
+        if (error) {
+            return error;
+        }
+        setParticipants(changes.reduce(applyParticipantChange, loadedParticipants));
+        return null;
+    }
+
+    const changeParticipants = (change) => {
+        participantChangesRef.current?.push(change);
+        setParticipants((current) => applyParticipantChange(current, change));
+    }
+
+    const removeChannelHandler = () => {
+        if (channelHandlerIdRef.current) {
+            sb.openChannel.removeOpenChannelHandler(channelHandlerIdRef.current);
+            channelHandlerIdRef.current = null;
+        }
+    }
 
     const onError = (error) => {
         updateState({ ...state, error: error.message });
@@ -55,8 +92,20 @@ const OpenChannelRegisterUnregisterOperator = (props) => {
         }
 
         //listen for incoming messages
+        // Every handler receives events from all the channels you've entered, so ignore the ones from other channels.
         const channelHandler = new OpenChannelHandler();
+        channelHandler.onUserEntered = (channel, user) => {
+            if (channel.url !== channelUrl) return;
+            changeParticipants({ user, hasEntered: true });
+        }
+
+        channelHandler.onUserExited = (channel, user) => {
+            if (channel.url !== channelUrl) return;
+            changeParticipants({ user, hasEntered: false });
+        }
+
         channelHandler.onMessageUpdated = (channel, message) => {
+            if (channel.url !== channelUrl) return;
             const messageIndex = stateRef.current.messages.findIndex((item => item.messageId == message.messageId));
             const updatedMessages = [...stateRef.current.messages];
             updatedMessages[messageIndex] = message;
@@ -64,25 +113,45 @@ const OpenChannelRegisterUnregisterOperator = (props) => {
         }
 
         channelHandler.onMessageReceived = (channel, message) => {
+            if (channel.url !== channelUrl) return;
             const updatedMessages = [...stateRef.current.messages, message];
             updateState({ ...stateRef.current, messages: updatedMessages });
         };
 
         channelHandler.onMessageDeleted = (channel, message) => {
+            if (channel.url !== channelUrl) return;
             const updatedMessages = stateRef.current.messages.filter((messageObject) => {
                 return messageObject.messageId !== message;
             });
             updateState({ ...stateRef.current, messages: updatedMessages });
         }
-        sb.openChannel.addOpenChannelHandler(uuid(), channelHandler);
-        updateState({ ...state, currentlyJoinedChannel: channel, messages: messages, loading: false, currentlyJoinedChannelOperators: operators })
+        // Remove the previous handler, so that handlers don't pile up each time you enter a channel.
+        removeChannelHandler();
+        // Set the loaded messages first, so that messages received while loading participants are kept.
+        updateState({ ...state, loading: true, messages });
+        channelHandlerIdRef.current = uuid();
+        sb.openChannel.addOpenChannelHandler(channelHandlerIdRef.current, channelHandler);
+
+        // Load participants after adding the handler, so that no one who enters or exits in between is missed.
+        const participantsError = await loadParticipants(channel);
+        if (participantsError) {
+            removeChannelHandler();
+            return onError(participantsError);
+        }
+
+        updateState({ ...stateRef.current, currentlyJoinedChannel: channel, loading: false, currentlyJoinedChannelOperators: operators })
     }
 
     const handleLeaveChannel = async () => {
         const { currentlyJoinedChannel } = state;
-        await currentlyJoinedChannel.exit();
-
-        updateState({ ...state, currentlyJoinedChannel: null })
+        // Leave the screen before waiting for the response, so that a late response can't change the channel entered next.
+        removeChannelHandler();
+        updateState({ ...state, currentlyJoinedChannel: null });
+        try {
+            await currentlyJoinedChannel.exit();
+        } catch (error) {
+            console.log(error);
+        }
 
     }
 
@@ -204,6 +273,12 @@ const OpenChannelRegisterUnregisterOperator = (props) => {
 
     const setupUser = async () => {
         const { userNameInputValue, userIdInputValue } = state;
+        if (!userIdInputValue || !accessToken) {
+            setLoginError("Enter a user ID and an access token.");
+            return;
+        }
+        setLoginError("");
+
         const sendbirdChat = await SendbirdChat.init({
             appId: SENDBIRD_INFO.appId,
             localCacheEnabled: true,
@@ -212,7 +287,14 @@ const OpenChannelRegisterUnregisterOperator = (props) => {
 
 
 
-        await sendbirdChat.connect(userIdInputValue);
+        try {
+            await sendbirdChat.connect(userIdInputValue, accessToken);
+        } catch (error) {
+            console.log(error);
+            setLoginError(`Failed to connect: ${error.message}`);
+            return;
+        }
+        setAccessToken("");
         await sendbirdChat.setChannelInvitationPreference(true);
 
         const userUpdateParams = {};
@@ -223,11 +305,10 @@ const OpenChannelRegisterUnregisterOperator = (props) => {
         sb = sendbirdChat;
         updateState({ ...state, loading: true });
         const [channels, error] = await loadChannels();
-        const [users, usersError] = await getAllApplicationUsers();
         if (error) {
             return onError(error);
         }
-        updateState({ ...state, channels: channels, loading: false, settingUpUser: false, applicationUsers: users });
+        updateState({ ...state, channels: channels, loading: false, settingUpUser: false });
     }
 
     const toggleMembersList = () => {
@@ -235,12 +316,15 @@ const OpenChannelRegisterUnregisterOperator = (props) => {
     }
 
     const handleOperator = async (callbackName, user) => {
-      const { currentlyJoinedChannel, applicationUsers, currentlyJoinedChannelOperators } = state;
+      const { currentlyJoinedChannel } = state;
 
       try {
           await currentlyJoinedChannel[callbackName]([user.userId]);
           const [operators, operatorsError] = await getChannelOperators(currentlyJoinedChannel);
-          updateState({ ...state, applicationUsers: applicationUsers, currentlyJoinedChannelOperators: operators })
+          if (stateRef.current.currentlyJoinedChannel?.url !== currentlyJoinedChannel.url) {
+              return;
+          }
+          updateState({ ...stateRef.current, currentlyJoinedChannelOperators: operators })
       } catch (error) {
           console.log("Error");
           console.log(error);
@@ -266,7 +350,7 @@ const OpenChannelRegisterUnregisterOperator = (props) => {
     }
 
     console.log('- - - - State object very useful for debugging - - - -');
-    console.log(state);
+    console.log({ ...state, participants });
 
     return (
         <>
@@ -275,6 +359,9 @@ const OpenChannelRegisterUnregisterOperator = (props) => {
                 userNameInputValue={state.userNameInputValue}
                 userIdInputValue={state.userIdInputValue}
                 settingUpUser={state.settingUpUser}
+                accessToken={accessToken}
+                onAccessTokenChange={(e) => setAccessToken(e.currentTarget.value)}
+                loginError={loginError}
                 onUserIdInputChange={onUserIdInputChange}
                 onUserNameInputChange={onUserNameInputChange} />
             <ChannelList
@@ -314,7 +401,7 @@ const OpenChannelRegisterUnregisterOperator = (props) => {
             <MembersList
                 toggleMembersList={toggleMembersList}
                 isShowMembersList={state.isShowMembersList}
-                users={state.applicationUsers}
+                users={participants}
                 userIdInputValue={state.userIdInputValue}
                 operators={state.currentlyJoinedChannelOperators}
                 registerUnregisterAnOperator={registerUnregisterAnOperator}
@@ -507,7 +594,10 @@ const CreateUserForm = ({
     userNameInputValue,
     userIdInputValue,
     onUserNameInputChange,
-    onUserIdInputChange
+    onUserIdInputChange,
+    accessToken,
+    onAccessTokenChange,
+    loginError
 }) => {
     if (settingUpUser) {
         return <div className="overlay">
@@ -518,13 +608,20 @@ const CreateUserForm = ({
                     onChange={onUserIdInputChange}
                     className="form-input"
                     type="text" value={userIdInputValue} />
-
+                <div>Access token</div>
+                <input
+                    onChange={onAccessTokenChange}
+                    className="form-input"
+                    type="password"
+                    autoComplete="off"
+                    value={accessToken}
+                />
                 <div>User Nickname</div>
                 <input
                     onChange={onUserNameInputChange}
                     className="form-input"
                     type="text" value={userNameInputValue} />
-
+                {loginError && <div className="login-error">{loginError}</div>}
                 <div>
 
                     <button
@@ -638,14 +735,19 @@ const deleteMessage = async (currentlyJoinedChannel, messageToDelete) => {
     await currentlyJoinedChannel.deleteMessage(messageToDelete);
 }
 
-const getAllApplicationUsers = async () => {
-  try {
-      const userQuery = sb.createApplicationUserListQuery({ limit: 100 });
-      const users = await userQuery.next();
-      return [users, null];
-  } catch (error) {
-      return [null, error];
-  }
+const applyParticipantChange = (participants, { user, hasEntered }) => {
+    const otherParticipants = participants.filter((item) => item.userId !== user.userId);
+    return hasEntered ? [...otherParticipants, user] : otherParticipants;
+}
+
+const getParticipants = async (channel) => {
+    try {
+        const participantQuery = channel.createParticipantListQuery({ limit: 100 });
+        const participants = await participantQuery.next();
+        return [participants, null];
+    } catch (error) {
+        return [null, error];
+    }
 }
 
 const getChannelOperators = async (channel) => {
